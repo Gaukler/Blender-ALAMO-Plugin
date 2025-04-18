@@ -855,7 +855,10 @@ class ALO_Importer(bpy.types.Operator):
                 exec('material.' + name + '= value')
 
         def setRenderToEevee():
-            bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+            if bpy.app.version < (4, 2, 0):
+                bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+            else:
+                bpy.context.scene.render.engine = 'BLENDER_EEVEE_NEXT'
 
         def loadAnimations(filePath):
             #remove ending
