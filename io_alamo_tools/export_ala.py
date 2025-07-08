@@ -22,6 +22,18 @@ from bpy_extras.io_utils import ExportHelper, ImportHelper
 import sys
 import os
 import bmesh
+from contextlib import contextmanager
+
+@contextmanager
+def disable_exception_traceback():
+    """
+    All traceback information is suppressed and only the exception type and value are printed
+    Used to make user friendly errors
+    """
+    default_value = getattr(sys, "tracebacklimit", 1000)  # `1000` is a Python's default value
+    sys.tracebacklimit = 0
+    yield
+    sys.tracebacklimit = default_value  # revert changes
 
 def chunk_size(size):
             #high bit is used to determine if a chunk holds chunks or data
@@ -182,7 +194,7 @@ def create_animation():
     # get armature name
     armature = utils.findArmature()
     if armature == None:
-        print("Warning: No armature found!")
+        self.report({"WARNING"}, "No armature found!")
         return b''
 
     chunk += create_anim_info_chunk(armature)
@@ -383,9 +395,11 @@ def create_visibility_chunk(armature, bone):
     dataExists = False
     for curve in armature.animation_data.action.fcurves:
         # by spliting and comparing the data path we know which bone has rotation/location keyframes
-        if curve.data_path.split('"')[1] == bone.name and curve.data_path.split('"')[2] == '].proxyIsHiddenAnimation':
-            dataExists = True
-            break
+        parts = curve.data_path.split('"')
+        if (parts[2] == '].proxyIsHiddenAnimation'):
+            if parts[1] == bone.name or (bone.parent is not None and bone.parent.name == parts[1]):
+                dataExists = True
+                break
 
     if not dataExists:
         return b''
@@ -394,13 +408,19 @@ def create_visibility_chunk(armature, bone):
     binary = ''
 
     pose = armature.pose.bones[bone.name]
+    
+    parentPose = {}
+    if bone.parent is not None:
+        parentPose = armature.pose.bones[bone.parent.name]
+    else:
+        parentPose = None
 
     action = utils.getCurrentAction()
     animLength = action.AnimationEndFrame
 
     scene.frame_set(0)
     while scene.frame_current <= animLength:
-        if pose.proxyIsHiddenAnimation == True:
+        if pose.proxyIsHiddenAnimation or (parentPose is not None and parentPose.proxyIsHiddenAnimation):
             binary += '0'
         else:
             binary += '1'
@@ -425,20 +445,24 @@ def create_visibility_chunk(armature, bone):
 class AnimationExporter():
 
     def exportAnimation(self, path):
-        file = open(path, 'wb')  # open file in read binary mode
+        if os.access(path, os.W_OK) or not os.access(path, os.F_OK):
+            file = open(path, 'wb')  # open file in read binary mode
 
-        global translationOffsetDict
-        translationOffsetDict = {}
-        global translationScaleDict
-        translationScaleDict = {}
-        file.write(create_animation())
-        file.close()
-        file = None
+            global translationOffsetDict
+            translationOffsetDict = {}
+            global translationScaleDict
+            translationScaleDict = {}
+            file.write(create_animation())
+            file.close()
+            file = None
+        else:
+            with disable_exception_traceback():
+                raise Exception(f"ALAMO - EXPORT FAILED; can't write {os.path.split(path)[1]}")
 
 class ALA_Exporter(bpy.types.Operator):
 
     """ALA Exporter"""  # blender will use this as a tooltip for menu items and buttons.
-    bl_idname = "export.ala"  # unique identifier for buttons and menu items to reference.
+    bl_idname = "export_anim.ala"  # unique identifier for buttons and menu items to reference.
     bl_label = "Export ALA File"  # display name in the interface.
     bl_options = {'REGISTER', 'UNDO'}  # enable undo for the operator.
     bl_info = {
